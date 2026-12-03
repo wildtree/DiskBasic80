@@ -1,2 +1,3 @@
 build
 tools/z80asm/target
+*.d88
