@@ -1,0 +1,9 @@
+[package]
+name = "z80asm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+emu-asm = { path = "../../../emu/crates/emu-asm" }
+
+[workspace]
