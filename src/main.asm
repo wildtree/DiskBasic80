@@ -788,7 +788,8 @@ banner:
         ret
 
 bannermsg:
-        db "DISK VERSION By WildTree&Claude (c)2026", 0Dh, 0Ah, 0
+        db "DISK VERSION By WildTree&Claude (c)2026", 0Dh, 0Ah
+        db "Ver 1.0.1", 0Dh, 0Ah, 0       ; version (also in README.md)
 bytesmsg:
         db " Bytes free", 0Dh, 0Ah, 0
 freemsg:
