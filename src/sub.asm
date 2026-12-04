@@ -52,6 +52,9 @@ nsec    equ VARS+29
 remain  equ VARS+30             ; (word)
 srcdrv  equ VARS+32
 dstdrv  equ VARS+33
+dmode   equ VARS+34
+dirty   equ VARS+35             ; directory sector changed
+anydel  equ VARS+36             ; FAT changed
 
         org SUBBASE
 
@@ -84,7 +87,7 @@ entry:
         jp (hl)
 
 optab:  dw op_files, op_open, op_read, op_line, op_save
-        dw op_sysrd, op_format, op_syswr, op_copy
+        dw op_sysrd, op_format, op_syswr, op_copy, op_delete
 
 ; ---------------------------------------------------------------- helpers
 sendret:
@@ -880,6 +883,94 @@ op_copy:
         jr c,.t
         or a
 .e:     jp status
+
+; ---------------------------------------------------------------- OP_DELETE
+; in : drive, pattern[9] ('?' = any), mode (0 = list, 1 = delete)
+; out: {1, name[9]} for every match, 0, status
+op_delete:
+        call getname
+        rst 10h
+        ld (dmode),a
+        xor a
+        ld (anydel),a
+        call rdfat
+        jr c,.fail
+        ld a,DIRSEC1
+.sec:   push af
+        call rddir
+        jr c,.err
+        xor a
+        ld (dirty),a
+        ld hl,DIRBUF
+        ld b,16
+.ent:   ld a,(hl)
+        inc a
+        jr z,.last              ; FFh: end of the directory
+        dec a
+        jr z,.next              ; 00h: deleted
+        push bc
+        push hl
+        ld de,fname
+        ld b,9
+.cmp:   ld a,(de)
+        cp '?'
+        jr z,.eq
+        cp (hl)
+        jr nz,.ne
+.eq:    inc de
+        inc hl
+        djnz .cmp
+        pop hl
+        push hl
+        ld a,1
+        rst 18h
+        ld b,9
+.s:     ld a,(hl)
+        rst 18h
+        inc hl
+        djnz .s
+        ld a,(dmode)
+        or a
+        jr z,.ne
+        ld a,(hl)               ; HL = entry+9: attribute, then cluster
+        inc hl
+        ld a,(hl)
+        call freechain
+        pop hl
+        push hl
+        ld (hl),0               ; deleted
+        ld a,1
+        ld (dirty),a
+        ld (anydel),a
+.ne:    pop hl
+        pop bc
+.next:  ld de,16
+        add hl,de
+        djnz .ent
+        call .wr
+        jr c,.err
+        pop af
+        inc a
+        cp DIRSEC1+DIRSECS
+        jr c,.sec
+        jr .fat
+.last:  call .wr
+        jr c,.err
+        pop af
+.fat:   ld a,(anydel)
+        or a
+        call nz,wrfat
+        jr .fail                ; NC: ok
+.err:   pop bc
+.fail:  push af                 ; end of the list, then the status
+        xor a
+        rst 18h
+        pop af
+        jp status
+.wr:    ld a,(dirty)
+        or a
+        ret z
+        jp wrdir
 
 subend:
         assert subend <= SUBBASE+SUB_NSEC*256, "sub program too large"

@@ -50,7 +50,9 @@ OP_SYSRD    equ 6           ;                     -> status (system tracks of dr
 OP_FORMAT   equ 7           ; drive               -> 1 per track .. status
 OP_SYSWR    equ 8           ; drive               -> status (system tracks from sub RAM)
 OP_COPY     equ 9           ; source dest         -> 1 per track .. status
-OP_LAST     equ 9
+OP_DELETE   equ 10          ; drive pattern[9] mode -> {1, name[9]}* 0, status
+                            ;   pattern: '?' = any character; mode 0 = list, 1 = delete
+OP_LAST     equ 10
 PROGRESS    equ 1           ; per-track progress byte (never a status code)
 
 ; --- error codes (BASIC level) ----------------------------------------------

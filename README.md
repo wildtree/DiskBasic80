@@ -1,6 +1,6 @@
 # DISKBASIC — PC-8001 N-BASIC / mkII N80-BASIC disk LOAD/SAVE
 
-Version 1.0.2
+Version 1.0.3
 
 A boot disk `DISKBASIC.d88` (2D) that adds LOAD / SAVE / RUN / FILES on the disk.
 The disk layout is the same as N88-DISK BASIC's.
@@ -11,7 +11,7 @@ If the boot disk has `AUTO.BAS`, it is loaded and run at startup.
 Startup screen:
 ```
 DISK VERSION By WildTree&Claude (c)2026
-Ver 1.0.2
+Ver 1.0.3
 24994 Bytes free
 Ok
 ```
@@ -34,7 +34,7 @@ The image is one transient sector (startup code: init, startup message, AUTO.BAS
 | 0000h-5FFFh | N-BASIC ROM | N-BASIC 1.3 core ROM |
 | 6000h-7FFFh | (option ROM area) | N80 extension ROM |
 | 8000h-     | BASIC program, variables, arrays | same |
-| C000h-C2FFh | FORMAT / DCOPY while they run (the IPL also uses C000h-C0FFh at boot) | same |
+| C000h-C3FFh | FORMAT / DCOPY / DELETE while they run (the IPL also uses C000h-C0FFh at boot) | same |
 | -DDFFh | | BASIC stack, string area |
 | DE00h-DEFFh | | transient sector (startup only; then string area up to MEMSIZ = DEFFh) |
 | DF00h-E5FFh | (BASIC) | **DISKBASIC resident** (1603 bytes) |
@@ -52,7 +52,7 @@ The resident hooks these RAM hooks of the ROM: LOAD (F138h), SAVE (F14Ah), FILES
 | 4000h-47FFh | write buffer: one cluster (2 KB) of the file being saved |
 | 5000h-57FFh | read buffer: one cluster (2 KB) of the file being loaded |
 | 4000h-5FFFh | (FORMAT / DCOPY only) copy of tracks 0-1, or one track for DCOPY |
-| 6000h-6548h | **DISKBASIC sub program** (1353 bytes, loaded by the IPL; up to 2 KB) |
+| 6000h-65DDh | **DISKBASIC sub program** (1502 bytes, loaded by the IPL; up to 2 KB) |
 | 7000h-70FFh | FAT buffer |
 | 7100h-71FFh | directory sector buffer |
 | 7200h-72FFh | line buffer (ASCII LOAD) |
@@ -88,6 +88,7 @@ After every operation the sub CPU goes back to the ROM command loop, so between 
 | 7 FORMAT | format 80 tracks (ROM routine 01E7h), write an empty directory, FAT, ID sector and boot sector |
 | 8 SYSWR | write the kept tracks 0-1 and reserve clusters 0-3 |
 | 9 COPY | read a track, format the same track on the destination, write it; 80 tracks |
+| 10 DELETE | list or delete the files matching a pattern (`?` = any character): free their FAT chains, mark the entries deleted (00h) |
 
 The main side only parses the statement, sends the file name and moves the data.
 Converting tokens to text for ASCII SAVE and feeding lines into the program for ASCII LOAD use the BASIC ROM's own routines.
@@ -132,7 +133,7 @@ Errors (besides the usual BASIC ones): File not found, Disk I/O error, Disk full
 If the boot disk (drive 1) has a file named `AUTO.BAS` (upper case), it is loaded and run right after the startup message, the same as `run "AUTO.BAS"`.
 - It may be ASCII or binary BASIC (machine code works too: it is loaded at its saved address and jumped to).
 - Without AUTO.BAS the machine just shows "Ok".
-- There is no KILL / NAME, so to turn it off overwrite it with an empty program (`new` then `save "AUTO.BAS"`).
+- To turn it off, delete it with the DELETE tool (`run "delete"`, then `AUTO.BAS`).
 - Example: `save "AUTO.BAS",a` saves the current program as the auto-start program.
 
 ## Tools (included on the disk)
@@ -173,7 +174,24 @@ Ok
 - The destination is formatted track by track while it is copied, so it may be a new, unformatted disk. All 80 tracks are copied, so the copy is identical, including the system.
 - N88 file names are 6+3 characters, so DISKCOPY is stored as `DCOPY`.
 
-Both tools are machine code loaded at C000h (FORMAT 687 bytes, DCOPY 671 bytes) and return to BASIC when they finish. A large BASIC program in memory may be overwritten, so save it first.
+### DELETE — `run "delete"`
+```
+DELETE for DISK BASIC
+File name ([d:]name, * ?)? *.bas
+hello .bas
+prog  .bas
+Delete 2 file(s) (Y/N)? Y
+2 file(s) deleted
+Ok
+```
+- Type `[d:]name[.ext]` (drive 1 when omitted). BS deletes a character; ESC or STOP cancels.
+- Wildcards: `?` = any one character, `*` = the rest of the name (or of the extension) is anything.
+  - `*.bas` all `.bas` files, `*.*` every file, `game?.*` `game1.bas`, `gameA.bin`, ...
+  - Without a `.` only files with no extension match (`d*` matches `dcopy` but not `data.bas`).
+- The matching files are listed first; nothing is deleted unless you answer Y.
+- File names are case-sensitive, as everywhere else. Protected (,P) files are deleted too.
+
+The tools are machine code loaded at C000h (FORMAT 687 bytes, DCOPY 671 bytes, DELETE 857 bytes) and return to BASIC when they finish. A large BASIC program in memory may be overwritten, so save it first.
 
 ## File format (N88-DISK BASIC compatible)
 - Directory entry (16 bytes): name (6), extension (3), attribute, first cluster, reserved (5). First byte 00h = deleted, FFh = end.
@@ -189,7 +207,7 @@ Tests: `python tools/mktest.py machines/pc8001mk2.toml mk2n80` → `python tools
 | `src/ipl.asm` | boot sector |
 | `src/main.asm` (`main_n.asm`, `main_80.asm`) | main-side resident |
 | `src/sub.asm` | sub-side program |
-| `src/format.asm`, `src/diskcopy.asm`, `src/toolcom.inc` | tools |
+| `src/format.asm`, `src/diskcopy.asm`, `src/delete.asm`, `src/toolcom.inc` | tools |
 | `src/link.inc` | PC-80S31 link routines (shared) |
 | `src/common.inc`, `src/rom_nbasic.inc` | constants, ROM entry points |
 | `tools/d88disk.py` | D88 image builder / lister |
@@ -202,6 +220,7 @@ Tests: `python tools/mktest.py machines/pc8001mk2.toml mk2n80` → `python tools
 - The resident uses 1603 of its 1792 bytes (189 bytes left). The startup code (one sector) is at most 256 bytes.
 
 ## History
+- 1.0.3: DELETE tool (with wildcards).
 - 1.0.2: AUTO.BAS; the startup code moved to a transient sector (new system-track layout).
 - 1.0.1: FORMAT and DCOPY tools; version and "Bytes free" in the startup message.
 - 1.0.0: first release (LOAD / SAVE / RUN / FILES).
