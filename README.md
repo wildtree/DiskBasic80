@@ -1,6 +1,6 @@
 # DISKBASIC — PC-8001 N-BASIC / mkII N80-BASIC disk LOAD/SAVE
 
-Version 1.0.3
+Version 1.0.4
 
 A boot disk `DISKBASIC.d88` (2D) that adds LOAD / SAVE / RUN / FILES on the disk.
 The disk layout is the same as N88-DISK BASIC's.
@@ -11,7 +11,7 @@ If the boot disk has `AUTO.BAS`, it is loaded and run at startup.
 Startup screen:
 ```
 DISK VERSION By WildTree&Claude (c)2026
-Ver 1.0.3
+Ver 1.0.4
 24994 Bytes free
 Ok
 ```
@@ -34,7 +34,7 @@ The image is one transient sector (startup code: init, startup message, AUTO.BAS
 | 0000h-5FFFh | N-BASIC ROM | N-BASIC 1.3 core ROM |
 | 6000h-7FFFh | (option ROM area) | N80 extension ROM |
 | 8000h-     | BASIC program, variables, arrays | same |
-| C000h-C3FFh | FORMAT / DCOPY / DELETE while they run (the IPL also uses C000h-C0FFh at boot) | same |
+| C000h-CCFFh | the tools while they run: program (up to 1.5 KB) and, for DELETE / COPY / REN, the list of matching names (the IPL also uses C000h-C0FFh at boot) | same |
 | -DDFFh | | BASIC stack, string area |
 | DE00h-DEFFh | | transient sector (startup only; then string area up to MEMSIZ = DEFFh) |
 | DF00h-E5FFh | (BASIC) | **DISKBASIC resident** (1603 bytes) |
@@ -49,14 +49,15 @@ The resident hooks these RAM hooks of the ROM: LOAD (F138h), SAVE (F14Ah), FILES
 | Address | Use |
 |---|---|
 | 0000h-07FFh | PC-80S31 ROM (command loop 00C1h, sector read/write, format) |
-| 4000h-47FFh | write buffer: one cluster (2 KB) of the file being saved |
+| 4000h-47FFh | write buffer: one cluster (2 KB) of the file being saved or copied |
 | 5000h-57FFh | read buffer: one cluster (2 KB) of the file being loaded |
 | 4000h-5FFFh | (FORMAT / DCOPY only) copy of tracks 0-1, or one track for DCOPY |
-| 6000h-65DDh | **DISKBASIC sub program** (1502 bytes, loaded by the IPL; up to 2 KB) |
+| 6000h-66CCh | **DISKBASIC sub program** (1741 bytes, loaded by the IPL; up to 2 KB) |
 | 7000h-70FFh | FAT buffer |
 | 7100h-71FFh | directory sector buffer |
 | 7200h-72FFh | line buffer (ASCII LOAD) |
 | 7300h-73FFh | variables |
+| 7400h-74A0h | cluster list of the file being copied (file COPY) |
 | 7F00h-7FFFh | PC-80S31 ROM work area, stack |
 
 ### Disk (2D, logical track = cylinder × 2 + head, 16 sectors × 256 bytes)
@@ -89,6 +90,8 @@ After every operation the sub CPU goes back to the ROM command loop, so between 
 | 8 SYSWR | write the kept tracks 0-1 and reserve clusters 0-3 |
 | 9 COPY | read a track, format the same track on the destination, write it; 80 tracks |
 | 10 DELETE | list or delete the files matching a pattern (`?` = any character): free their FAT chains, mark the entries deleted (00h) |
+| 11 FCOPY | copy one file, cluster by cluster, to a drive and name (the same or another drive); replaces a file of that name |
+| 12 RENAME | rename one file; fails ("File already exists") without changing anything if the new name is taken |
 
 The main side only parses the statement, sends the file name and moves the data.
 Converting tokens to text for ASCII SAVE and feeding lines into the program for ASCII LOAD use the BASIC ROM's own routines.
@@ -133,7 +136,7 @@ Errors (besides the usual BASIC ones): File not found, Disk I/O error, Disk full
 If the boot disk (drive 1) has a file named `AUTO.BAS` (upper case), it is loaded and run right after the startup message, the same as `run "AUTO.BAS"`.
 - It may be ASCII or binary BASIC (machine code works too: it is loaded at its saved address and jumped to).
 - Without AUTO.BAS the machine just shows "Ok".
-- To turn it off, delete it with the DELETE tool (`run "delete"`, then `AUTO.BAS`).
+- To turn it off, delete it with the DELETE tool (`run "delete"`, then `AUTO.BAS`), or rename it with REN.
 - Example: `save "AUTO.BAS",a` saves the current program as the auto-start program.
 
 ## Tools (included on the disk)
@@ -191,7 +194,43 @@ Ok
 - The matching files are listed first; nothing is deleted unless you answer Y.
 - File names are case-sensitive, as everywhere else. Protected (,P) files are deleted too.
 
-The tools are machine code loaded at C000h (FORMAT 687 bytes, DCOPY 671 bytes, DELETE 857 bytes) and return to BASIC when they finish. A large BASIC program in memory may be overwritten, so save it first.
+### COPY — `run "copy"`
+```
+COPY for DISK BASIC
+Source ([d:]name, * ?)? *.bas
+Destination ([d:][name])? 2:
+Move (delete the source) (Y/N)? N
+hello .bas -> 2:hello .bas
+prog  .bas -> 2:prog  .bas
+File exists. Overwrite (Y/N)? Y
+2 file(s) copied
+Ok
+```
+- Source: `[d:]name[.ext]` with the same wildcards as DELETE (drive 1 when omitted).
+- Destination: `[d:][name[.ext]]`. No drive = the source drive; no name = the same names.
+  A `?` (or `*`) in the destination name keeps the source's characters there:
+  - `*.bas` → `2:` copies every `.bas` file to drive 2
+  - `prog.bas` → `prog2.bas` makes a copy on the same drive
+  - `*.bas` → `*.bak` copies them with the extension `.bak`
+- If a destination file already exists, COPY asks "File exists. Overwrite (Y/N)?" for that file; N skips it.
+- "Move (delete the source)": Y moves the files. Between drives the file is copied and the source deleted; within one drive it is only renamed.
+- A file is never copied onto itself ("Cannot copy a file onto itself").
+- The attribute (A / B / M, ,P) is kept. COPY stops at the first error (Disk full, Disk write protected, ...).
+
+### REN — `run "ren"`
+```
+REN for DISK BASIC
+Old name ([d:]name, * ?)? *.bas
+New name (name, * ?)? *.bak
+hello .bas -> hello .bak
+prog  .bas -> prog  .bak
+2 file(s) renamed
+Ok
+```
+- Old name: `[d:]name[.ext]` with wildcards. New name: `name[.ext]`; a `?` (or `*`) keeps the old character there. A drive in the new name must be the same drive.
+- If a file with the new name already exists, the rename fails with "File already exists" and the file keeps its old name. REN stops there.
+
+The tools are machine code loaded at C000h (FORMAT 776 bytes, DCOPY 760 bytes, DELETE 1029 bytes, COPY 1437 bytes, REN 1106 bytes) and return to BASIC when they finish. A large BASIC program in memory may be overwritten, so save it first.
 
 ## File format (N88-DISK BASIC compatible)
 - Directory entry (16 bytes): name (6), extension (3), attribute, first cluster, reserved (5). First byte 00h = deleted, FFh = end.
@@ -207,7 +246,8 @@ Tests: `python tools/mktest.py machines/pc8001mk2.toml mk2n80` → `python tools
 | `src/ipl.asm` | boot sector |
 | `src/main.asm` (`main_n.asm`, `main_80.asm`) | main-side resident |
 | `src/sub.asm` | sub-side program |
-| `src/format.asm`, `src/diskcopy.asm`, `src/delete.asm`, `src/toolcom.inc` | tools |
+| `src/format.asm`, `src/diskcopy.asm`, `src/delete.asm`, `src/copy.asm`, `src/ren.asm` | tools |
+| `src/toolcom.inc`, `src/fname.inc` | tools: shared console / error messages, file name input and wildcards |
 | `src/link.inc` | PC-80S31 link routines (shared) |
 | `src/common.inc`, `src/rom_nbasic.inc` | constants, ROM entry points |
 | `tools/d88disk.py` | D88 image builder / lister |
@@ -220,6 +260,7 @@ Tests: `python tools/mktest.py machines/pc8001mk2.toml mk2n80` → `python tools
 - The resident uses 1603 of its 1792 bytes (189 bytes left). The startup code (one sector) is at most 256 bytes.
 
 ## History
+- 1.0.4: COPY (copy / move, with wildcards and overwrite confirmation) and REN tools.
 - 1.0.3: DELETE tool (with wildcards).
 - 1.0.2: AUTO.BAS; the startup code moved to a transient sector (new system-track layout).
 - 1.0.1: FORMAT and DCOPY tools; version and "Bytes free" in the startup message.

@@ -820,7 +820,7 @@ errmsg_hook:
 ; banner texts (in the resident: the transient sector is full)
 bannermsg:
         db "DISK VERSION By WildTree&Claude (c)2026", 0Dh, 0Ah
-        db "Ver 1.0.3", 0Dh, 0Ah, 0       ; version (also in README.md)
+        db "Ver 1.0.4", 0Dh, 0Ah, 0       ; version (also in README.md)
 bytesmsg:
         db " Bytes free", 0Dh, 0Ah, 0
 freemsg:

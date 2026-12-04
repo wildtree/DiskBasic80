@@ -31,6 +31,7 @@ DIRBUF  equ 7100h
 LINEBUF equ 7200h
 VARS    equ 7300h
 SYSBUF  equ 4000h               ; tracks 0-1 (8KB) kept from OP_SYSRD to OP_SYSWR
+CHAIN   equ 7400h               ; cluster list of the file being copied (OP_FCOPY)
 
 drive   equ VARS+0
 fname   equ VARS+1              ; 9 bytes
@@ -55,6 +56,7 @@ dstdrv  equ VARS+33
 dmode   equ VARS+34
 dirty   equ VARS+35             ; directory sector changed
 anydel  equ VARS+36             ; FAT changed
+dstname equ VARS+37             ; 9 bytes: second name (OP_FCOPY, OP_RENAME)
 
         org SUBBASE
 
@@ -88,6 +90,7 @@ entry:
 
 optab:  dw op_files, op_open, op_read, op_line, op_save
         dw op_sysrd, op_format, op_syswr, op_copy, op_delete
+        dw op_fcopy, op_rename
 
 ; ---------------------------------------------------------------- helpers
 sendret:
@@ -99,10 +102,27 @@ getname:
         rst 10h
         ld (drive),a
         ld hl,fname
-        ld b,9
+        jr getn9
+; second 9-byte name -> dstname
+getnew: ld hl,dstname
+getn9:  ld b,9
 .l:     rst 10h
         ld (hl),a
         inc hl
+        djnz .l
+        ret
+
+; exchange fname and dstname
+swapn:  ld hl,fname
+        ld de,dstname
+        ld b,9
+.l:     ld a,(de)
+        ld c,(hl)
+        ld (hl),a
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
         djnz .l
         ret
 
@@ -577,31 +597,10 @@ op_save:
         ld (attr),a
         call rdfat
         jp c,sendret
-        call find
-        jr nc,.exist
-        cp E_NOTFOUND
-        jp nz,sendret
-        ld a,(fssec)
-        or a
-        ld a,E_TOOMANY
-        jp z,sendret
-        ld a,0FFh
-        ld (oldclu),a
-        jr .start
-.exist: ld de,10
-        add hl,de
-        ld a,(hl)
-        ld (oldclu),a
-        ld a,(dirsec)
-        ld (fssec),a
-        ld hl,(dirent)
-        ld (fsptr),hl
-.start: xor a
-        rst 18h
-        ld (wrerr),a
-        ld a,0FFh
-        ld (wrfirst),a
-        ld (wrlast),a
+        call newent
+        jp c,sendret
+        call wrinit
+        rst 18h                 ; A = 0: go ahead
         ld hl,WRBUF
 .chunk: rst 10h
         or a
@@ -646,7 +645,7 @@ op_save:
         jr nz,.fl
         ld a,(wrfirst)
         inc a
-        jr nz,.fin
+        jr nz,commit
         ld hl,WRBUF             ; empty file: one sector
         ld c,0
 .z:     ld (hl),c
@@ -654,7 +653,8 @@ op_save:
         jr nz,.z
         ld a,1
 .fl:    call flush
-.fin:   ld a,(wrerr)
+; write the directory entry and the FAT, free the replaced chain; send status
+commit: ld a,(wrerr)
         or a
         jr nz,.reply
         ld a,(oldclu)
@@ -683,6 +683,42 @@ op_save:
         jr c,.reply
         xor a
 .reply: rst 18h
+        ret
+
+; directory slot for fname (FAT in FATBUF): the entry of an existing file
+; (its chain goes to oldclu) or the first free one. CY: A = code
+newent: call find
+        jr nc,.exist
+        cp E_NOTFOUND
+        scf
+        ret nz
+        ld a,(fssec)
+        or a
+        ld a,E_TOOMANY
+        scf
+        ret z
+        ld a,0FFh
+        ld (oldclu),a
+        or a
+        ret
+.exist: ld de,10
+        add hl,de
+        ld a,(hl)
+        ld (oldclu),a
+        ld a,(dirsec)
+        ld (fssec),a
+        ld hl,(dirent)
+        ld (fsptr),hl
+        or a
+        ret
+
+; start a new chain -> A = 0
+wrinit: xor a
+        ld (wrerr),a
+        dec a
+        ld (wrfirst),a
+        ld (wrlast),a
+        inc a
         ret
 
 ; write A sectors of WRBUF to a newly allocated cluster and chain it
@@ -971,6 +1007,106 @@ op_delete:
         or a
         ret z
         jp wrdir
+
+; ---------------------------------------------------------------- OP_FCOPY
+; in : src drive, src name[9], dst drive, dst name[9]    out: status
+; copies cluster by cluster; an existing destination file is replaced
+op_fcopy:
+        call getname
+        ld a,(drive)
+        ld (srcdrv),a
+        rst 10h
+        ld (dstdrv),a
+        call getnew
+        call rdfat
+        jr c,.e
+        call find
+        jr c,.e
+        ld de,9
+        add hl,de
+        ld a,(hl)
+        ld (attr),a
+        inc hl
+        ld a,(hl)
+        ld de,CHAIN             ; clusters, then the last-cluster mark
+        ld b,NCLUST
+.c:     ld (de),a
+        inc de
+        cp NCLUST
+        jr nc,.ce
+        call fatptr
+        ld a,(hl)
+        djnz .c
+.bad:   ld a,E_BADDATA
+        scf
+.e:     jp status
+.ce:    sub FAT_LAST+1
+        cp 8
+        jr nc,.bad
+        call swapn              ; destination
+        ld a,(dstdrv)
+        ld (drive),a
+        call rdfat
+        jr c,.e
+        call newent
+        jr c,.e
+        call wrinit
+        ld hl,CHAIN
+.l:     ld a,(hl)
+        cp NCLUST
+        jp nc,commit
+        inc hl
+        push hl
+        ld b,8                  ; sectors in this cluster
+        ld a,(hl)
+        cp NCLUST
+        jr c,.n8
+        and 0Fh
+        ld b,a
+.n8:    dec hl
+        ld a,(hl)
+        call clupos
+        ld a,(srcdrv)
+        ld (drive),a
+        ld hl,WRBUF
+        call rdsecs
+        push af
+        ld a,(dstdrv)
+        ld (drive),a
+        pop af
+        jr c,.rerr
+        ld a,b
+        call flush
+        jr .nx
+.rerr:  ld (wrerr),a
+.nx:    pop hl
+        ld a,(wrerr)
+        or a
+        jr z,.l
+        jp commit
+
+; ---------------------------------------------------------------- OP_RENAME
+; in : drive, old name[9], new name[9]    out: status
+; fails with E_EXISTS if the new name is taken (nothing changes)
+op_rename:
+        call getname
+        call getnew
+        call swapn
+        call find               ; the new name must be free
+        jr c,.nf
+        ld a,E_EXISTS
+        jp sendret
+.nf:    cp E_NOTFOUND
+        jp nz,sendret
+        call swapn
+        call find
+        jp c,sendret
+        ex de,hl
+        ld hl,dstname
+        ld bc,9
+        ldir
+        call wrdir
+        jp status
 
 subend:
         assert subend <= SUBBASE+SUB_NSEC*256, "sub program too large"

@@ -38,7 +38,7 @@ SUB_TRK     equ 1
 SUB_NSEC    equ 8
 
 SUBBASE     equ 6000h       ; sub-side program (PC-80S31 user RAM 6000h-7EFFh)
-TOOLBASE    equ 0C000h      ; FORMAT / DISKCOPY load address (main RAM)
+TOOLBASE    equ 0C000h      ; tools (FORMAT, DCOPY, DELETE, COPY, REN) load address (main RAM)
 
 ; --- sub-side operations (sent after PC-80S31 command 0Dh "execute") --------
 OP_FILES    equ 1           ; drive               -> list
@@ -52,7 +52,9 @@ OP_SYSWR    equ 8           ; drive               -> status (system tracks from 
 OP_COPY     equ 9           ; source dest         -> 1 per track .. status
 OP_DELETE   equ 10          ; drive pattern[9] mode -> {1, name[9]}* 0, status
                             ;   pattern: '?' = any character; mode 0 = list, 1 = delete
-OP_LAST     equ 10
+OP_FCOPY    equ 11          ; sdrive sname[9] ddrive dname[9] -> status (file copy)
+OP_RENAME   equ 12          ; drive old[9] new[9] -> status (E_EXISTS: new name taken)
+OP_LAST     equ 12
 PROGRESS    equ 1           ; per-track progress byte (never a status code)
 
 ; --- error codes (BASIC level) ----------------------------------------------
@@ -61,6 +63,7 @@ E_OM        equ 7           ; Out of memory
 E_BADDATA   equ 25          ; Bad File Data (N-BASIC message)
 E_NOTFOUND  equ 53          ; File not found
 E_IO        equ 57          ; Disk I/O error
+E_EXISTS    equ 58          ; File already exists
 E_FULL      equ 61          ; Disk full
 E_NAME      equ 64          ; Bad file name
 E_DIRECT    equ 66          ; Direct statement in file

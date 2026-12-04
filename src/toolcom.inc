@@ -1,5 +1,5 @@
 ; ---------------------------------------------------------------------------
-; toolcom.inc - shared part of the disk tools (FORMAT, DISKCOPY)
+; toolcom.inc - shared part of the disk tools
 ; The tools are machine-language files loaded at TOOLBASE by RUN "name"; they
 ; talk to the sub-side program through the same link as the resident, use the
 ; BASIC ROM for the console, and return to BASIC with RET.
@@ -93,16 +93,36 @@ getst:  call rcvbyte
         or a
         ret z
 ; print the message for error code A (NZ)
-errmsg: ld hl,m_wp
-        cp E_WP
+errmsg: ld hl,errtab
+.l:     ld c,(hl)
+        inc hl
+        ld e,(hl)
+        inc hl
+        ld d,(hl)
+        inc hl
+        cp c
         jr z,.p
-        ld hl,m_drv
-        cp E_DRIVE
-        jr z,.p
-        ld hl,m_io
-.p:     call PRTSTR
+        inc c
+        dec c
+        jr nz,.l
+.p:     ex de,hl
+        call PRTSTR
         or 1
         ret
+errtab: db E_WP
+        dw m_wp
+        db E_DRIVE
+        dw m_drv
+        db E_NOTFOUND
+        dw m_nf
+        db E_EXISTS
+        dw m_exist
+        db E_FULL
+        dw m_full
+        db E_TOOMANY
+        dw m_many
+        db 0
+        dw m_io
 
 ; drive number A (0..3) as a digit at (HL)
 putdrv: add a,'1'
@@ -113,3 +133,7 @@ m_cancel: db "Cancelled", 0Dh, 0Ah, 0
 m_wp:     db "Disk write protected", 0Dh, 0Ah, 0
 m_drv:    db "Bad drive number", 0Dh, 0Ah, 0
 m_io:     db "Disk I/O error", 0Dh, 0Ah, 0
+m_nf:     db "File not found", 0Dh, 0Ah, 0
+m_exist:  db "File already exists", 0Dh, 0Ah, 0
+m_full:   db "Disk full", 0Dh, 0Ah, 0
+m_many:   db "Too many files", 0Dh, 0Ah, 0
