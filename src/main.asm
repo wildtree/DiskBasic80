@@ -18,8 +18,12 @@
         include "rom_nbasic.inc"
 
 
-        org RESBASE
+        org RESBASE-256
 
+; ===========================================================================
+; transient part (one sector below the resident, in the BASIC string area):
+; used only until the first "Ok", then free for BASIC strings
+; ===========================================================================
 ; ---------------------------------------------------------------------------
 ; init - jumped to by the IPL once the resident and the sub program are loaded
 ; ---------------------------------------------------------------------------
@@ -43,26 +47,24 @@ init:
         ld (de),a
         inc hl
         jr .h
-.cold:  ld a,(6000h)             ; N80-BASIC extension ROM ("AB") present?
-        cp 'A'
-        jr nz,.nbas
-        ld a,(6001h)
-        cp 'B'
-        jr nz,.nbas
-        ; N80-BASIC: the ROM booted us from its own cold start (604Ch-60C7h,
-        ; return address 60CAh).  Redo the memory-top dependent part with
-        ; the top below us, then carry on where the disk boot would return.
-        xor a
-        ld (aload),a
-        ld hl,RESBASE-1
+.cold:  ld hl,RESBASE-1           ; memory top below us
         ld (MEMSIZ),hl
-        ld (0EA50h),hl
         ld de,0FED5h            ; 300 bytes of string space
         add hl,de
         dec hl
         ld sp,hl
         ld (STKTOP),hl
         ld (CW_EF8F),hl
+        ld hl,(6000h)           ; N80-BASIC extension ROM ("AB") present?
+        ld de,'B'*256+'A'
+        or a
+        sbc hl,de
+        jr nz,.nbas
+        ; N80-BASIC: the ROM booted us from its own cold start (604Ch-60C7h,
+        ; return address 60CAh).  Redo the memory-top dependent part with
+        ; the top below us, then carry on where the disk boot would return.
+        ld hl,RESBASE-1
+        ld (0EA50h),hl
         call NEWC
         jp N80BOOTRET
         ; N-BASIC cold start (ROM 17AFh-17D7h) with the memory top below us
@@ -70,19 +72,10 @@ init:
         ld (CW_EB4D),a
         ld (CW_ED98),a
         ld (CW_EB46),a
-        ld (aload),a
         ld hl,0EF58h
         ld (CW_EF56),hl
         ld hl,0EFC2h
         ld (CW_F02A),hl
-        ld hl,RESBASE-1
-        ld (MEMSIZ),hl
-        ld de,0FED5h            ; 300 bytes of string space
-        add hl,de
-        dec hl
-        ld sp,hl
-        ld (STKTOP),hl
-        ld (CW_EF8F),hl
         jp COLD2
 
 hooktab:
@@ -94,6 +87,69 @@ hooktab:
         dw H_INSERT,insert_hook
         dw H_READY, banner
         dw 0
+
+; ---------------------------------------------------------------------------
+; one-time banner before the first "Ok", then AUTO.BAS if there is one
+; ---------------------------------------------------------------------------
+banner:
+        push hl
+        push de
+        push bc
+        push af
+        ld hl,bannermsg
+        call PRTSTR
+        ld hl,(STREND)          ; free = SP - end of arrays, as FRE(0)
+        ex de,hl
+        ld hl,0
+        add hl,sp
+        or a
+        sbc hl,de
+        dec hl                  ; as seen by FRE(0) at the "Ok" prompt
+        dec hl
+        call LINPRT
+        ld hl,bytesmsg
+        call PRTSTR
+        ld a,0C9h               ; RET: back to the ROM default
+        ld (H_READY),a
+        ; AUTO.BAS on drive 1: load and run it (as RUN "AUTO.BAS")
+        xor a
+        ld (drive),a
+        ld hl,autoname
+        ld de,fname
+        ld bc,9
+        ldir
+        ld a,OP_OPEN
+        call subop
+        call sndname
+        call rcvbyte            ; status
+        or a
+        jr nz,.no               ; none (or no disk): just "Ok"
+        call rcvbyte            ; attribute (lrgo opens the file again)
+        ld a,1
+        ld (runflg),a
+        xor a
+        ld (hasadr),a
+        pop af
+        pop bc
+        pop de
+        pop hl
+        jp lrgo
+.no:    pop af
+        pop bc
+        pop de
+        pop hl
+        ret
+
+autoname:
+        db "AUTO  BAS"
+
+transend:
+        assert transend <= RESBASE, "transient part larger than a sector"
+        ds RESBASE-transend
+
+; ===========================================================================
+; resident part
+; ===========================================================================
 
         include "link.inc"
 
@@ -319,7 +375,8 @@ lr:     ld (runflg),a
         jp z,SNERR
         ld a,1
         ld (runflg),a
-.go:    push hl                 ; text pointer
+.go:
+lrgo:   push hl                 ; text pointer (entry for AUTO.BAS)
         ld a,OP_OPEN
         call subop
         call sndname
@@ -758,38 +815,12 @@ errmsg_hook:
         ld hl,errtab
         ret
 
-; ---------------------------------------------------------------------------
-; one-time banner before the first "Ok"
-; ---------------------------------------------------------------------------
-banner:
-        push hl
-        push de
-        push bc
-        push af
-        ld hl,bannermsg
-        call PRTSTR
-        ld hl,(STREND)          ; free = SP - end of arrays, as FRE(0)
-        ex de,hl
-        ld hl,0
-        add hl,sp
-        or a
-        sbc hl,de
-        dec hl                  ; as seen by FRE(0) at the "Ok" prompt
-        dec hl
-        call LINPRT
-        ld hl,bytesmsg
-        call PRTSTR
-        pop af
-        pop bc
-        pop de
-        ld a,0C9h               ; RET: back to the ROM default
-        ld (H_READY),a
-        pop hl
-        ret
 
+; (the banner texts live in the resident: the transient sector is full)
+; banner texts (in the resident: the transient sector is full)
 bannermsg:
         db "DISK VERSION By WildTree&Claude (c)2026", 0Dh, 0Ah
-        db "Ver 1.0.1", 0Dh, 0Ah, 0       ; version (also in README.md)
+        db "Ver 1.0.2", 0Dh, 0Ah, 0       ; version (also in README.md)
 bytesmsg:
         db " Bytes free", 0Dh, 0Ah, 0
 freemsg:
@@ -837,4 +868,4 @@ hdr:    ds 4
 nbuf:   ds 8
 
 resend:
-        assert resend <= RESBASE+RES_NSEC*256, "resident too large"
+        assert resend <= RESBASE+(RES_NSEC-1)*256, "resident too large"

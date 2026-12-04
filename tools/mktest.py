@@ -5,7 +5,8 @@ B = os.path.join(ROOT, "build").replace("\\", "/")
 subprocess.run([sys.executable, os.path.join(ROOT, "tools", "d88disk.py"), "build", B + "/test.d88",
                 "--ipl", B + "/ipl.bin", "--res", B + "/main_n.bin", "--res80", B + "/main_80.bin", "--sub", B + "/sub.bin",
                 "--add", ROOT + "/samples/hello.bas:hello.bas:asc", "--add", ROOT + "/samples/beep.bin:beep.bin:bin:C800",
-                "--add", B + "/format.bin:format:bin:C000", "--add", B + "/diskcopy.bin:dcopy:bin:C000"], check=True)
+                "--add", B + "/format.bin:format:bin:C000", "--add", B + "/diskcopy.bin:dcopy:bin:C000"]
+                + (["--add", ROOT + "/samples/auto.bas:AUTO.BAS:asc"] if os.environ.get("AUTO") else []), check=True)
 machine, name = sys.argv[1], sys.argv[2]
 switches = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
 T = lambda s: ["type_text", {"text": s, "hold_ms": 70, "gap_ms": 70}]

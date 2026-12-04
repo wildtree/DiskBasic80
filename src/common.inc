@@ -24,13 +24,18 @@ ATTR_BAS    equ 80h         ; tokenized BASIC (non-ASCII): FFh, program image
                             ; attribute 00h = ASCII text (CR LF lines, 1Ah at the end)
 
 ; --- system area on the boot disk ---------------------------------------------
-; track 0 (cyl 0 head 0): S1 IPL, S2..S8 resident (N-BASIC), S9..S15 resident (N80)
-; track 1 (cyl 0 head 1): S1..S16 sub-system program (loaded to sub 6000h)
-RES_NSEC    equ 7
+; track 0 (cyl 0 head 0): S1 IPL, S2..S9  N-BASIC image
+; track 1 (cyl 0 head 1): S1..S8 sub-system program (loaded to sub 6000h),
+;                         S9..S16 N80-BASIC image
+; image = 1 transient sector (init, banner, AUTO.BAS) + 7 resident sectors,
+; loaded at memory top - 8 * 256
+RES_NSEC    equ 8
+RES_N_TRK   equ 0
 RES_N_SEC   equ 2
+RES_80_TRK  equ 1
 RES_80_SEC  equ 9
 SUB_TRK     equ 1
-SUB_NSEC    equ 12
+SUB_NSEC    equ 8
 
 SUBBASE     equ 6000h       ; sub-side program (PC-80S31 user RAM 6000h-7EFFh)
 TOOLBASE    equ 0C000h      ; FORMAT / DISKCOPY load address (main RAM)

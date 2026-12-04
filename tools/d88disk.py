@@ -11,7 +11,7 @@ usage:
 
 Layout (logical track = cylinder*2 + head, 16 x 256-byte sectors, cluster = 8 sectors):
   track 37 (cyl 18, head 1): directory S1-12, ID S13, FAT S14-16 (3 copies)
-  system disk: track 0 S1 IPL, S2.. resident(s); track 1 sub-system program
+  system disk: track 0 S1 IPL, S2-9 N-BASIC image; track 1 S1-8 sub program, S9-16 N80 image
 """
 import struct
 import sys
@@ -214,8 +214,10 @@ def main(argv):
             d.wr(0, 1, ipl)
             d.write_run(0, 2, open(opts["res"], "rb").read())
             if "res80" in opts:
-                d.write_run(0, 9, open(opts["res80"], "rb").read())
-            d.write_run(1, 1, open(opts["sub"], "rb").read())
+                d.write_run(1, 9, open(opts["res80"], "rb").read())
+            sub = open(opts["sub"], "rb").read()
+            assert len(sub) <= 8 * SSIZE, "sub program larger than 8 sectors"
+            d.write_run(1, 1, sub)
         else:
             d.format()
         for a in adds:

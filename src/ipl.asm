@@ -2,9 +2,10 @@
 ; ipl.asm - boot sector (track 0 sector 1), loaded by the BASIC ROM to C000h
 ;
 ; 1. puts the PC-80S31 in double-sided mode (track = cylinder*2 + head)
-; 2. reads the resident part for the BASIC ROM found into main RAM
+; 2. reads the image (transient sector + resident) for the BASIC ROM found
+;    into main RAM, just below the BASIC work area
 ; 3. loads the file system program straight into the sub CPU's RAM (6000h)
-; 4. jumps to the resident's init (which never comes back)
+; 4. jumps to the image's init (which never comes back)
 ; If anything goes wrong it returns, and the ROM carries on its cold start.
 ; ===========================================================================
 
@@ -22,7 +23,7 @@ ipl:
         ld b,sig_80_end-sig_80
         call cmpsig
         ld hl,N80_RESBASE
-        ld c,RES_80_SEC
+        ld bc,RES_80_SEC*256+RES_80_TRK
         jr z,.found
         ; N-BASIC: "NEC PC-8001 BASIC" at 1838h (Ver 1.1 and the mkII's 1.3)
         ld hl,183Fh
@@ -31,10 +32,9 @@ ipl:
         call cmpsig
         ret nz                  ; unknown ROM: plain BASIC
         ld hl,N_RESBASE
-        ld c,RES_N_SEC
+        ld bc,RES_N_SEC*256+RES_N_TRK
 .found: ld (resadr),hl
-        ld a,c
-        ld (seq_rd+5),a
+        ld (seq_rd+4),bc        ; track, sector
 
         ld hl,seq_mode          ; drives 0-3 double sided
         call sendseq
@@ -138,9 +138,9 @@ cmpsig: ld a,(de)
         djnz cmpsig
         ret
 
-sig_n:  db "8001 BASIC"
+sig_n:  db "8001"            ; "NEC PC-8001 BASIC" at 183Ch
 sig_n_end:
-sig_80: db "N-80 BASIC"
+sig_80: db "N-80"            ; "NEC N-80 BASIC" at 6108h
 sig_80_end:
 seq_mode: db 17h, 1, 0Fh
 seq_rd:   db 02h, 4, RES_NSEC, 0, 0, 0        ; count, drive, track, sector

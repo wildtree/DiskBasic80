@@ -1,16 +1,17 @@
 # DISKBASIC — PC-8001 N-BASIC / mkII N80-BASIC disk LOAD/SAVE
 
-Version 1.0.1
+Version 1.0.2
 
 A boot disk `DISKBASIC.d88` (2D) that adds LOAD / SAVE / RUN / FILES on the disk.
 The disk layout is the same as N88-DISK BASIC's.
 The file-system logic (directory, FAT, cluster handling) runs on the PC-80S31's sub CPU.
 The main side keeps only parsing and the data transfer (1.75 KB).
+If the boot disk has `AUTO.BAS`, it is loaded and run at startup.
 
 Startup screen:
 ```
 DISK VERSION By WildTree&Claude (c)2026
-Ver 1.0.1
+Ver 1.0.2
 24994 Bytes free
 Ok
 ```
@@ -22,7 +23,8 @@ Ok
 | PC-8001mkII N-BASIC 1.3 | E300h-E9FFh | 1.75 KB |
 | PC-8001mkII N80-BASIC 1.0 | DF00h-E5FFh | 1.75 KB |
 
-The IPL looks at the ROM, picks the matching resident, and lowers the BASIC memory top (MEMSIZ) below it.
+The IPL looks at the ROM, picks the matching image, and the BASIC memory top (MEMSIZ) is lowered below the resident.
+The image is one transient sector (startup code: init, startup message, AUTO.BAS) followed by the 7-sector resident. The transient sector sits in the BASIC string area and is given back to BASIC after the first "Ok", so it costs no memory.
 
 ## Memory map
 
@@ -33,10 +35,12 @@ The IPL looks at the ROM, picks the matching resident, and lowers the BASIC memo
 | 6000h-7FFFh | (option ROM area) | N80 extension ROM |
 | 8000h-     | BASIC program, variables, arrays | same |
 | C000h-C2FFh | FORMAT / DCOPY while they run (the IPL also uses C000h-C0FFh at boot) | same |
-| -DEFFh | | BASIC stack, string area (up to MEMSIZ = DEFFh) |
-| DF00h-E5FFh | (BASIC) | **DISKBASIC resident** (1790 bytes) |
-| -E2FFh | BASIC stack, string area (up to MEMSIZ = E2FFh) | |
-| E300h-E9FFh | **DISKBASIC resident** (1790 bytes) | N80-BASIC work area (E600h-E9FFh) |
+| -DDFFh | | BASIC stack, string area |
+| DE00h-DEFFh | | transient sector (startup only; then string area up to MEMSIZ = DEFFh) |
+| DF00h-E5FFh | (BASIC) | **DISKBASIC resident** (1603 bytes) |
+| -E1FFh | BASIC stack, string area | |
+| E200h-E2FFh | transient sector (startup only; then string area up to MEMSIZ = E2FFh) | |
+| E300h-E9FFh | **DISKBASIC resident** (1603 bytes) | N80-BASIC work area (E600h-E9FFh) |
 | EA00h-FFFFh | BASIC work area, hooks (F0E1h-), VRAM | same |
 
 The resident hooks these RAM hooks of the ROM: LOAD (F138h), SAVE (F14Ah), FILES (F14Dh), RUN "file" (F189h), error messages (F16Bh), line entry (F17Ah) and the first "Ok" (F16Eh, startup message).
@@ -48,7 +52,7 @@ The resident hooks these RAM hooks of the ROM: LOAD (F138h), SAVE (F14Ah), FILES
 | 4000h-47FFh | write buffer: one cluster (2 KB) of the file being saved |
 | 5000h-57FFh | read buffer: one cluster (2 KB) of the file being loaded |
 | 4000h-5FFFh | (FORMAT / DCOPY only) copy of tracks 0-1, or one track for DCOPY |
-| 6000h-6548h | **DISKBASIC sub program** (1353 bytes, loaded by the IPL) |
+| 6000h-6548h | **DISKBASIC sub program** (1353 bytes, loaded by the IPL; up to 2 KB) |
 | 7000h-70FFh | FAT buffer |
 | 7100h-71FFh | directory sector buffer |
 | 7200h-72FFh | line buffer (ASCII LOAD) |
@@ -59,9 +63,9 @@ The resident hooks these RAM hooks of the ROM: LOAD (F138h), SAVE (F14Ah), FILES
 | Place | Contents |
 |---|---|
 | track 0, sector 1 | IPL (loaded to C000h by the BASIC ROM) |
-| track 0, sectors 2-8 | resident for N-BASIC |
-| track 0, sectors 9-15 | resident for N80-BASIC |
-| track 1, sectors 1-12 | sub program (loaded straight into the sub CPU at 6000h) |
+| track 0, sectors 2-9 | N-BASIC image (transient sector + resident), loaded to E200h |
+| track 1, sectors 1-8 | sub program (loaded straight into the sub CPU at 6000h) |
+| track 1, sectors 9-16 | N80-BASIC image (transient sector + resident), loaded to DE00h |
 | track 37, sectors 1-12 | directory (16 bytes × 192 entries) |
 | track 37, sector 13 | ID sector |
 | track 37, sectors 14-16 | FAT (3 identical copies) |
@@ -123,6 +127,13 @@ dcopy .     M
 ```
 
 Errors (besides the usual BASIC ones): File not found, Disk I/O error, Disk full, Bad file name, Direct statement in file, Too many files, Disk write protected, Bad drive number, Bad File Data.
+
+## AUTO.BAS
+If the boot disk (drive 1) has a file named `AUTO.BAS` (upper case), it is loaded and run right after the startup message, the same as `run "AUTO.BAS"`.
+- It may be ASCII or binary BASIC (machine code works too: it is loaded at its saved address and jumped to).
+- Without AUTO.BAS the machine just shows "Ok".
+- There is no KILL / NAME, so to turn it off overwrite it with an empty program (`new` then `save "AUTO.BAS"`).
+- Example: `save "AUTO.BAS",a` saves the current program as the auto-start program.
 
 ## Tools (included on the disk)
 
@@ -188,8 +199,9 @@ Tests: `python tools/mktest.py machines/pc8001mk2.toml mk2n80` → `python tools
 - File names are case-sensitive.
 - The startup "xxxxx Bytes free" is the same value as FRE(0) at the Ok prompt.
 - A variable named `a` / `p` / `r` written right after a comma is taken as an option.
-- The resident is 1790 of its 1792 bytes, so there is no room left for more features on the main side.
+- The resident uses 1603 of its 1792 bytes (189 bytes left). The startup code (one sector) is at most 256 bytes.
 
 ## History
+- 1.0.2: AUTO.BAS; the startup code moved to a transient sector (new system-track layout).
 - 1.0.1: FORMAT and DCOPY tools; version and "Bytes free" in the startup message.
 - 1.0.0: first release (LOAD / SAVE / RUN / FILES).
